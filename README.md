@@ -87,6 +87,16 @@ Open for feature requests.
 ## Documentation
 You can find various Guppy Screen documents [here](https://ballaswag.github.io/docs/guppyscreen/configuration/).
 
+## Print progress
+
+The print screen reveals the model from bottom to top as Moonraker reports progress. The percentage clears when the job finishes. Files without a readable thumbnail use a progress bar.
+
+## Capturing screenshots
+
+Open **Settings → System** and tap the blank space below the version in the right pane six times within one second. Tap the image button in the upper right on any screen to capture it. The button and confirmation are excluded from the screenshot. Repeat the six taps to turn it off.
+
+Copy the numbered files from `/tmp/guppyscreen_000.bmp` onward before rebooting. Check screenshots for private information before sharing them.
+
 ## Screenshot
 ### Material Theme
 ![Material Theme Guppy Screen](https://github.com/probielodan/guppyscreen/blob/main/screenshots/material/material_screenshot.png)

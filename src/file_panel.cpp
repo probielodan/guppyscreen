@@ -4,6 +4,7 @@
 #include "utils.h"
 #include "spdlog/spdlog.h"
 
+#include "thumbnail_image.h"
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -79,31 +80,26 @@ void FilePanel::refresh_view(json &j, const std::string &gcode_path) {
     KUtils::bytes_to_mb(j["result"]["size"].template get<size_t>()),
     time_stream.str());
 
-  auto width_scale = (double)lv_disp_get_physical_hor_res(NULL) / 800.0;
+  const auto width_scale = lv_disp_get_hor_res(nullptr) / 800.0;
   auto thumb_result = KUtils::get_thumbnail(gcode_path, j, width_scale);
-  std::string fullpath = thumb_result.first;
-  size_t raw_thumb_w = thumb_result.second.first;
-  size_t raw_thumb_h = thumb_result.second.second;
+  const auto &fullpath = thumb_result.first;
 
-  if (!fullpath.empty()) {
-    lv_img_set_src(thumbnail, ("A:" + fullpath).c_str());
-    lv_label_set_text(detail_label, detail.c_str());
-
-    // Force layout pass so thumbnail container gets correct dimensions
-    lv_refr_now(NULL);
-
-    lv_coord_t cont_w = lv_obj_get_width(thumbnail_container);
-    lv_coord_t cont_h = lv_obj_get_height(thumbnail_container);
-
-    float scale_w = raw_thumb_w ? (float)cont_w / raw_thumb_w : 1.0f;
-    float scale_h = raw_thumb_h ? (float)cont_h / raw_thumb_h : 1.0f;
-    float scale = std::min(scale_w, scale_h);
-
-    lv_img_set_zoom(thumbnail, scale * 320);
-    lv_obj_align_to(thumbnail, thumbnail_container, LV_ALIGN_CENTER, 0, 0);
+  lv_label_set_text(detail_label, detail.c_str());
+  lv_obj_update_layout(thumbnail_container);
+  const int w = lv_obj_get_content_width(thumbnail_container);
+  const int h = lv_obj_get_content_height(thumbnail_container);
+  const auto path = "A:" + fullpath;
+  lv_img_header_t header{};
+  if (!fullpath.empty()) lv_img_cache_invalidate_src(path.c_str());
+  const int zoom = fullpath.empty() ? 0 : KUtils::thumbnail_zoom(path.c_str(), w, h, header);
+  if (zoom) {
+    lv_img_set_src(thumbnail, path.c_str());
+    lv_img_set_zoom(thumbnail, zoom);
+    lv_obj_center(thumbnail);
+    lv_obj_clear_flag(thumbnail, LV_OBJ_FLAG_HIDDEN);
   } else {
-    lv_img_set_src(thumbnail, NULL);
-    ((lv_img_t *)thumbnail)->src_type = LV_IMG_SRC_SYMBOL;
+    lv_obj_add_flag(thumbnail, LV_OBJ_FLAG_HIDDEN);
+    lv_img_set_src(thumbnail, nullptr);
   }
 }
 

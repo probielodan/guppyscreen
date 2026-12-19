@@ -2,6 +2,8 @@
 #include "finetune_panel.h"
 #include "state.h"
 #include "utils.h"
+#include <algorithm>
+#include <cmath>
 #include "spdlog/spdlog.h"
 
 
@@ -50,11 +52,7 @@ PrintStatusPanel::PrintStatusPanel(KWebSocketClient &websocket_client,
 		    websocket_client.send_jsonrpc("printer.emergency_stop");
 		  })
   , back_btn(buttons_cont, &back, "Back", &PrintStatusPanel::_handle_callback, this)
-  , thumbnail_cont(lv_obj_create(status_cont))
-  , thumbnail(lv_img_create(thumbnail_cont))
-  , pbar_cont(lv_obj_create(thumbnail_cont))
-  , progress_bar(lv_bar_create(pbar_cont))
-  , progress_label(lv_label_create(pbar_cont))
+  , preview(status_cont)
   , detail_cont(lv_obj_create(status_cont))
   , extruder_temp(detail_cont, &extruder, 100, "20")
   , bed_temp(detail_cont, &bed, 100, "21")
@@ -123,26 +121,8 @@ PrintStatusPanel::PrintStatusPanel(KWebSocketClient &websocket_client,
   lv_obj_set_flex_grow(emergency_btn.get_container(), 1);
   lv_obj_set_flex_grow(back_btn.get_container(), 1);
 
-  lv_obj_set_style_pad_all(pbar_cont, 0, 0);
-  lv_obj_set_size(pbar_cont, LV_PCT(100), LV_SIZE_CONTENT);
-  // lv_obj_set_style_border_width(pbar_cont, 2, 0);
-  // lv_obj_set_style_border_width(thumbnail_cont, 2, 0);
-
-  auto hscale = (double)lv_disp_get_physical_ver_res(NULL) / 480.0;
-
-  lv_obj_set_size(progress_bar, LV_PCT(100), 20 * hscale);
-  lv_bar_set_value(progress_bar, 0, LV_ANIM_OFF);
-
-  lv_label_set_text(progress_label, "0%");
-  lv_obj_center(progress_label);
-
-  lv_obj_set_flex_flow(thumbnail_cont, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_flex_align(thumbnail_cont, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_set_size(thumbnail_cont, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-  lv_obj_set_style_pad_all(thumbnail_cont, 0, 0);
-
   // row 1
-  lv_obj_set_grid_cell(thumbnail_cont, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
+  lv_obj_set_grid_cell(preview.container(), LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
   lv_obj_set_grid_cell(detail_cont, LV_GRID_ALIGN_STRETCH, 1, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
 
   //row 2
@@ -170,8 +150,10 @@ void PrintStatusPanel::background() {
 }
 
 void PrintStatusPanel::reset() {
-  lv_bar_set_value(progress_bar, 0, LV_ANIM_OFF);
-  lv_label_set_text(progress_label, "0%");
+  ++metadata_id;
+  current_file = nullptr;
+  complete = false;
+  preview.reset();
   print_speed.update_label("0 mm/s");
   flow_rate.update_label("0.0 mm3/s");
   elapsed.update_label("0s");
@@ -183,11 +165,6 @@ void PrintStatusPanel::reset() {
   filament_diameter = v.is_null() ? 1.750 : std::stod(v.template get<std::string>());
   extruder_target = -1;
   heater_bed_target = -1;
-
-  // free src
-  lv_img_set_src(thumbnail, NULL);
-  // hack to color in empty space.
-  ((lv_img_t*)thumbnail)->src_type = LV_IMG_SRC_SYMBOL;
 
   mini_print_status.reset();
 }
@@ -240,8 +217,9 @@ void PrintStatusPanel::populate() {
     const std::string fname = printfile.template get<std::string>();
     if (fname.length() > 0) {
       json fname_input = {{"filename", fname }};
+      const auto id = ++metadata_id;
       ws.send_jsonrpc("server.files.metadata", fname_input,
-		      [fname, this](json &d) { this->handle_metadata(fname, d); });
+                      [fname, id, this](json &d) { handle_metadata(id, fname, d); });
 
       mini_print_status.show();
     }
@@ -256,16 +234,12 @@ void PrintStatusPanel::populate() {
     lv_obj_clear_flag(pause_btn.get_container(), LV_OBJ_FLAG_HIDDEN);
   }
 
-  // progress percentage
-  auto v = s->get_data("/printer_state/virtual_sdcard/progress"_json_pointer);
-  if (!v.is_null()) {
-    int new_value = static_cast<int>(v.template get<double>() * 100);
-    lv_bar_set_value(progress_bar, new_value, LV_ANIM_ON);
-    lv_label_set_text(progress_label, fmt::format("{}%", new_value).c_str());
-    mini_print_status.update_progress(new_value);
-  }
+  complete = pstate == "complete";
+  update_progress(s->get_data("/printer_state/virtual_sdcard/progress"_json_pointer));
+  if (complete) time_left.update_label("0s");
+  update_layers(s->get_data("/printer_state/print_stats/info"_json_pointer));
 
-  v = s->get_data(
+  auto v = s->get_data(
       "/printer_state/gcode_move/homing_origin/2"_json_pointer);
   if (!v.is_null()) {
     z_offset.update_label(fmt::format("{:.5} mm", v.template get<double>()).c_str());
@@ -289,50 +263,45 @@ void PrintStatusPanel::populate() {
   if (!v_target.is_null()) chamber_target = v_target.template get<int>();
 }
 
-void PrintStatusPanel::handle_metadata(const std::string &gcode_file, json &j) {
-  auto eta = j["/result/estimated_time"_json_pointer];
-  if (!eta.is_null()) {
-    estimated_time_s = static_cast<uint32_t>(eta.template get<float>());
-    spdlog::trace("updated eta {}", estimated_time_s);
-
-    json &v = State::get_instance()->get_data("/printer_state/print_stats/print_duration"_json_pointer);
-    if (!v.is_null()) {
-      uint32_t passed = static_cast<uint32_t>(v.template get<float>());
-      spdlog::trace("updated time progress in handle metadata, passed {}", passed);
-
-      std::lock_guard<std::mutex> lock(lv_lock);
-      update_time_progress(passed);
-    }
-  }
-
-  current_file = j["/result"_json_pointer];
-
-  auto width_scale = (double)lv_disp_get_physical_hor_res(NULL) / 800.0;
-  auto thumb_detail = KUtils::get_thumbnail(gcode_file, j, width_scale);
-  std::string fullpath = thumb_detail.first;
-  if (fullpath.length() > 0) {
-    spdlog::trace("thumb path: {}", fullpath);
-    std::lock_guard<std::mutex> lock(lv_lock);
-    const std::string img_path = "A:" + fullpath;
-
-    lv_img_set_src(thumbnail, img_path.c_str());
-    auto thumb_w = thumb_detail.second.first;
-    auto thumb_h = thumb_detail.second.second;
-
-    auto available_w = lv_obj_get_width(thumbnail_cont);
-    auto available_h = lv_obj_get_height(thumbnail_cont) - lv_obj_get_height(pbar_cont) - lv_obj_get_style_pad_row(thumbnail_cont, LV_PART_MAIN);
-
-    double scale_x = (double)available_w / (double)thumb_w;
-    double scale_y = (double)available_h / (double)thumb_h;
-    double scale = std::min(scale_x, scale_y);
-
-    uint32_t lv_zoom = static_cast<uint32_t>(scale * 256.0);
-    lv_img_set_pivot(thumbnail, thumb_w / 2, thumb_h);
-    lv_img_set_zoom(thumbnail, lv_zoom);
-    mini_print_status.update_img(img_path, thumb_detail.second.first);
-  }
+void PrintStatusPanel::update_progress(const json &value) {
+  if (!complete && !value.is_number()) return;
+  double fraction = complete ? 1.0 : value.get<double>();
+  if (!std::isfinite(fraction)) return;
+  // Avoid truncating 0.29 * 100 to 28. Never round an unfinished job up to 100.
+  const int percent = fraction >= 1.0 ? 100 :
+      std::min(99, static_cast<int>(std::max(0.0, fraction) * 100 + 1e-8));
+  preview.set_progress(percent);
+  mini_print_status.update_progress(percent);
 }
 
+void PrintStatusPanel::handle_metadata(uint32_t id, const std::string &gcode_file, json &j) {
+  if (!j.contains("result") || !j["result"].is_object()) return;
+  double width_scale;
+  {
+    std::lock_guard<std::mutex> lock(lv_lock);
+    if (id != metadata_id) return;
+    width_scale = lv_disp_get_hor_res(nullptr) / 800.0;
+  }
+
+  // Network I/O must stay outside the UI lock. The file may change during it.
+  auto thumb = KUtils::get_thumbnail(gcode_file, j, width_scale);
+  std::lock_guard<std::mutex> lock(lv_lock);
+  if (id != metadata_id) return;
+  current_file = j["result"];
+  update_layers(State::get_instance()->get_data("/printer_state/print_stats/info"_json_pointer));
+  const auto &eta = current_file["estimated_time"];
+  if (eta.is_number() && eta >= 0 && eta <= UINT32_MAX) {
+    estimated_time_s = eta.get<uint32_t>();
+    const auto &passed = State::get_instance()->get_data("/printer_state/print_stats/print_duration"_json_pointer);
+    if (passed.is_number()) update_time_progress(passed.get<uint32_t>());
+  }
+
+  if (!thumb.first.empty()) {
+    const std::string path = "A:" + thumb.first;
+    lv_img_cache_invalidate_src(path.c_str());
+    if (preview.set_image(path.c_str())) mini_print_status.update_img(path);
+  }
+}
 
 void PrintStatusPanel::consume(json &j) {
   std::lock_guard<std::mutex> lock(lv_lock);
@@ -348,6 +317,17 @@ void PrintStatusPanel::consume(json &j) {
   auto& pstate = j["/params/0/print_stats/state"_json_pointer];
   if (!pstate.is_null()) {
     auto print_status = pstate.template get<std::string>();
+    if (print_status == "complete") {
+      complete = true;
+      update_progress(1.0);
+      time_left.update_label("0s");
+    } else if (complete && (print_status == "printing" || print_status == "paused")) {
+      // Reprints can reuse the filename. Discard any outstanding response
+      // for the previous job, even if the old and new paths are identical.
+      reset();
+      populate();
+      update_progress(0.0);
+    }
     if (print_status != "printing" && print_status != "paused") {
       mini_print_status.hide();
     } else {
@@ -457,14 +437,8 @@ void PrintStatusPanel::consume(json &j) {
     update_time_progress(passed);
   }
 
-  // progress percentage
-  v = j["/params/0/virtual_sdcard/progress"_json_pointer];
-  if (!v.is_null()) {
-    int new_value = static_cast<int>(v.template get<double>() * 100);
-    lv_bar_set_value(progress_bar, new_value, LV_ANIM_ON);
-    lv_label_set_text(progress_label, fmt::format("{}%", new_value).c_str());
-    mini_print_status.update_progress(new_value);
-  }
+  const auto &progress = j["/params/0/virtual_sdcard/progress"_json_pointer];
+  if (progress.is_number()) update_progress(progress);
 
   v = j["/params/0/motion_report/live_extruder_velocity"_json_pointer];
   if (!v.is_null()) {
@@ -491,9 +465,8 @@ void PrintStatusPanel::consume(json &j) {
     }
   }
 
-  // layers
-  v = j["/params/0/print_stats/info"_json_pointer];
-  update_layers(v);
+  // Notifications are deltas. A temperature update has no layer fields.
+  update_layers(State::get_instance()->get_data("/printer_state/print_stats/info"_json_pointer));
 }
 
 void PrintStatusPanel::handle_callback(lv_event_t *event) {
@@ -520,7 +493,7 @@ void PrintStatusPanel::handle_callback(lv_event_t *event) {
 }
 
 void PrintStatusPanel::update_time_progress(uint32_t time_passed) {
-    int32_t remaining = estimated_time_s - time_passed;
+    const int64_t remaining = complete ? 0 : int64_t(estimated_time_s) - time_passed;
     if (remaining < 0) {
       // XXX: better estimate
       time_left.update_label("...");
@@ -554,7 +527,7 @@ int PrintStatusPanel::max_layer(json &info) {
       auto layer_height = current_file["/layer_height"_json_pointer];
       auto object_height = current_file["/object_height"_json_pointer];
 
-      if (!first_layer_height.is_null() && !layer_height.is_null() && !object_height.is_null()) {
+      if (first_layer_height.is_number() && layer_height.is_number() && layer_height > 0 && object_height.is_number()) {
         auto layer = static_cast<int>(std::ceil((object_height.template get<double>() - first_layer_height.template get<double>()) / layer_height.template get<double>() + 1));
         return layer > 0 ? layer : 0;
       }
@@ -582,8 +555,8 @@ int PrintStatusPanel::current_layer(json &info) {
     if (!pd.is_null()
         && pd.template get<int>() > 0
         && !zpos.is_null()
-        && !first_layer_height.is_null()
-        && !layer_height.is_null()) {
+        && first_layer_height.is_number()
+        && layer_height.is_number() && layer_height > 0) {
       auto layer = static_cast<int>(std::ceil((zpos.template get<double>() - first_layer_height.template get<double>()) / layer_height.template get<double>() + 1));
       auto total = max_layer(info);
       if (layer > total) {

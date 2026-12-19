@@ -7,6 +7,7 @@
 #include "image_label.h"
 #include "finetune_panel.h"
 #include "mini_print_status.h"
+#include "print_preview.h"
 #include "lvgl/lvgl.h"
 
 #include <mutex>
@@ -25,7 +26,6 @@ class PrintStatusPanel : public NotifyConsumer {
   void foreground();
   void background();
 
-  void handle_metadata(const std::string &gcode_file, json &j);
   void handle_callback(lv_event_t *event);
 
   static void _handle_callback(lv_event_t *event) {
@@ -54,11 +54,11 @@ class PrintStatusPanel : public NotifyConsumer {
   ButtonContainer cancel_btn;
   ButtonContainer emergency_btn;
   ButtonContainer back_btn;
-  lv_obj_t *thumbnail_cont;
-  lv_obj_t *thumbnail;
-  lv_obj_t *pbar_cont;
-  lv_obj_t *progress_bar;
-  lv_obj_t *progress_label;
+  PrintPreview preview;
+  uint32_t metadata_id = 0;
+  bool complete = false;
+  void handle_metadata(uint32_t id, const std::string &gcode_file, json &j);
+  void update_progress(const json &value);
   lv_obj_t *detail_cont;
 
   ImageLabel extruder_temp;

@@ -43,11 +43,14 @@ To build guppyscreen for Mipsel (Ingenic X2000E) - specific to the K1 SoC, you w
 
 ### The Code
 
-Clone the guppyscreen repo (and submodules) and apply a couple of patches locally.
+Clone the guppyscreen repo (and submodules) and apply the patches locally.
 
 1. `git clone --recursive https://github.com/probielodan/guppyscreen && cd guppyscreen`
 2. `(cd lv_drivers/ && git apply ../patches/0001-lv_driver_fb_ioctls.patch)`
 3. `(cd spdlog/ && git apply ../patches/0002-spdlog_fmt_initializer_list.patch)`
+4. `(cd lvgl/ && git apply ../patches/0003-lvgl-dpi-text-scale.patch)`
+
+Run `tests/run-ui` with native CMake and a C++17 compiler to check thumbnail selection, progress rendering, the screenshot gesture and bitmap pixels on rotated and unrotated displays. No printer is required.
 
 ### Mipsel (Ingenic X2000E) - specific to the K1 SoC
 Building for the K1/Max

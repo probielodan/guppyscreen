@@ -57,6 +57,7 @@ SysInfoPanel::SysInfoPanel()
   , left_cont(lv_obj_create(cont))
   , right_cont(lv_obj_create(cont))
   , network_label(lv_label_create(right_cont))
+  , screenshot(right_cont)
 
   // display sleep
   , disp_sleep_cont(lv_obj_create(left_cont))
@@ -264,6 +265,7 @@ SysInfoPanel::~SysInfoPanel() {
 }
 
 void SysInfoPanel::foreground() {
+  screenshot.reset_taps();
   lv_obj_move_foreground(cont);
 
   auto ifaces = KUtils::get_interfaces();

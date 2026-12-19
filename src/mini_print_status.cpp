@@ -1,4 +1,5 @@
 #include "mini_print_status.h"
+#include "thumbnail_image.h"
 #include "spdlog/spdlog.h"
 
 MiniPrintStatus::MiniPrintStatus(lv_obj_t *parent,
@@ -50,6 +51,7 @@ MiniPrintStatus::MiniPrintStatus(lv_obj_t *parent,
   lv_obj_center(progress_bar);
 
   lv_img_set_size_mode(thumb, LV_IMG_SIZE_MODE_REAL);
+  lv_obj_add_flag(thumb, LV_OBJ_FLAG_HIDDEN);
   
 }
 
@@ -89,20 +91,20 @@ void MiniPrintStatus::update_progress(int p) {
   lv_arc_set_value(progress_bar, p);
 }
 
-void MiniPrintStatus::update_img(const std::string &img_path, size_t twidth) {
-  auto screen_width = lv_disp_get_physical_hor_res(NULL);
-  uint32_t normalized_thumb_scale = ((0.05 * (double)screen_width) / (double)twidth) * 256;
-  lv_img_set_zoom(thumb, normalized_thumb_scale);  
+void MiniPrintStatus::update_img(const std::string &img_path) {
+  lv_img_header_t header{};
+  const int size = lv_disp_get_hor_res(nullptr) / 20;
+  const int zoom = KUtils::thumbnail_zoom(img_path.c_str(), size, size, header);
+  if (!zoom) return;
   lv_img_set_src(thumb, img_path.c_str());
+  lv_img_set_zoom(thumb, zoom);
+  lv_obj_clear_flag(thumb, LV_OBJ_FLAG_HIDDEN);
 }
 
 void MiniPrintStatus::reset() {
   lv_arc_set_value(progress_bar, 0);
-
-  // free src
-  lv_img_set_src(thumb, NULL);
-  // hack to color in empty space.
-  ((lv_img_t*)thumb)->src_type = LV_IMG_SRC_SYMBOL;
+  lv_obj_add_flag(thumb, LV_OBJ_FLAG_HIDDEN);
+  lv_img_set_src(thumb, nullptr);
 
   eta = "...";
   status = "n/a";  

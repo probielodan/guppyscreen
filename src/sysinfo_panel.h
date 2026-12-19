@@ -2,6 +2,7 @@
 #define __SYSINFO_PANEL_H__
 
 #include "button_container.h"
+#include "screenshot.h"
 #include "lvgl/lvgl.h"
 
 #include <vector>
@@ -25,6 +26,7 @@ class SysInfoPanel {
   lv_obj_t *left_cont;
   lv_obj_t *right_cont;
   lv_obj_t *network_label;
+  ScreenshotTool screenshot;
 
   lv_obj_t *disp_sleep_cont;
   lv_obj_t *display_sleep_dd;

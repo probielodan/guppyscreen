@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d "${TMPDIR:-/tmp}/guppy-ui.XXXXXXXX")
+trap 'rm -r -- "$work"' EXIT
+mkdir "$work/hv"
+ln -s "$PWD/libhv/cpputil/json.hpp" "$work/hv/json.hpp"
+cmake -S lvgl -B "$work/build" -DLV_CONF_PATH="$PWD/lv_conf.h" -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$work/build" --target lvgl -j"${JOBS:-4}"
+"${CXX:-g++}" -std=c++17 -Wall -Wextra -I. -Isrc -I"$work" \
+  tests/ui.cpp src/print_preview.cpp src/screenshot.cpp "$work/build/lib/liblvgl.a" -o "$work/test"
+"$work/test" k1 "$work/k1"
+"$work/test" small "$work/small"
