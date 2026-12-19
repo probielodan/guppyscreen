@@ -2,6 +2,7 @@
 #include "print_preview.h"
 #include "screenshot.h"
 #include "thumbnail.h"
+#include "lvgl/src/draw/sw/lv_draw_sw.h"
 
 #include <cassert>
 #include <cstdio>
@@ -159,7 +160,20 @@ int main(int argc, char **argv) {
     click(area,6);
     assert(hidden());
   }
+  // Both teardown orders occur when a panel or its screen goes away.
+  click(area, 6);
   assert(lv_obj_get_child_cnt(lv_layer_top()) == 0);
+  {
+    ScreenshotTool tool(area, dir);
+    click(area, 6);
+    lv_obj_del(area);
+  }
+  assert(lv_obj_get_child_cnt(lv_layer_top()) == 0);
+  lv_img_cache_invalidate_src(&image);
   lv_disp_remove(display);
+  // LVGL 8.3 removes the display but leaves the driver's draw context intact.
+  lv_draw_sw_deinit_ctx(&driver, driver.draw_ctx);
+  lv_mem_free(driver.draw_ctx);
+  driver.draw_ctx = nullptr;
   std::cout << width << "x" << height << " selection, progress, taps and pixel comparison passed\n";
 }
